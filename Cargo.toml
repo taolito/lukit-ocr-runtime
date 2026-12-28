@@ -1,8 +1,8 @@
 [package]
 name = "lukit-ocr-runtime"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
-description = "Standalone idle-auto-exit OCR Sidecar runtime (Protocol v1 NDJSON + PP-OCRv5/v4 ONNX) for Lukit"
+description = "Standalone idle-auto-exit OCR Sidecar runtime (Protocol v1 NDJSON + PP-OCRv6/v5/v4 ONNX with DirectML GPU & CPU batching) for Lukit"
 license = "Apache-2.0"
 
 [[bin]]
@@ -10,14 +10,14 @@ name = "lukit-ocr-sidecar"
 path = "src/main.rs"
 
 [features]
-# 默认编译包含完整 Protocol v1 + 图像前后处理与单元测试；正式发布构建启用 --features ort-backend 挂载 ONNX Runtime
+# 默认编译包含完整 Protocol v1 + 图像前后处理与单元测试；正式发布构建启用 --features ort-backend 挂载 ONNX Runtime（含 Windows DirectML 动态加载）
 default = []
 ort-backend = ["dep:ort"]
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-ort = { version = "2.0.0-rc.10", optional = true, default-features = false, features = ["load-dynamic"] }
+ort = { version = "2.0.0-rc.10", optional = true, default-features = false, features = ["load-dynamic", "directml"] }
 
 [profile.release]
 opt-level = 3

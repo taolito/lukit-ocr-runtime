@@ -8,21 +8,38 @@ use std::io::{self, BufRead, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use crate::engine::OcrEngine;
+use crate::engine::{preprocess, EngineOptions, ExecutionDevice, OcrEngine};
 use crate::protocol::{RecognizeParams, SidecarRequest, SidecarResponse, PROTOCOL_VERSION};
 
 struct CliArgs {
     model_dir: PathBuf,
     protocol_version: u32,
-    threads: usize,
+    options: EngineOptions,
+}
+
+fn default_intra_threads() -> usize {
+    std::thread::available_parallelism()
+        .map(|n| {
+            let logical = n.get();
+            if logical >= 8 {
+                (logical / 2).clamp(4, 8)
+            } else {
+                logical.clamp(1, 4)
+            }
+        })
+        .unwrap_or(4)
 }
 
 fn parse_cli_args() -> Result<CliArgs, String> {
     let mut model_dir: Option<PathBuf> = None;
     let mut protocol_version: u32 = PROTOCOL_VERSION;
-    let mut threads: usize = std::thread::available_parallelism()
-        .map(|n| n.get().min(4))
-        .unwrap_or(2);
+    let mut threads = default_intra_threads();
+    let mut device = env::var("LUKIT_OCR_DEVICE")
+        .ok()
+        .and_then(|v| ExecutionDevice::parse(&v).ok())
+        .unwrap_or(ExecutionDevice::Auto);
+    let mut rec_batch_size: usize = 8;
+    let mut det_max_side: u32 = preprocess::DEFAULT_DET_MAX_SIDE_CAP;
 
     let mut args = env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -50,12 +67,36 @@ fn parse_cli_args() -> Result<CliArgs, String> {
                     .map_err(|_| format!("无效的 --threads 参数：{val}"))?
                     .clamp(1, 32);
             }
+            "--device" => {
+                let val = args
+                    .next()
+                    .ok_or_else(|| "--device 缺少设备参数（auto | dml | cpu）".to_string())?;
+                device = ExecutionDevice::parse(&val)?;
+            }
+            "--rec-batch-size" => {
+                let val = args
+                    .next()
+                    .ok_or_else(|| "--rec-batch-size 缺少批大小参数".to_string())?;
+                rec_batch_size = val
+                    .parse::<usize>()
+                    .map_err(|_| format!("无效的 --rec-batch-size 参数：{val}"))?
+                    .clamp(1, 32);
+            }
+            "--det-max-side" => {
+                let val = args
+                    .next()
+                    .ok_or_else(|| "--det-max-side 缺少检测长边上限参数".to_string())?;
+                det_max_side = val
+                    .parse::<u32>()
+                    .map_err(|_| format!("无效的 --det-max-side 参数：{val}"))?
+                    .clamp(320, 4096);
+            }
             "--version" | "-V" => {
                 println!(
                     "lukit-ocr-sidecar {} (protocol v{}, backend: {})",
                     env!("CARGO_PKG_VERSION"),
                     PROTOCOL_VERSION,
-                    OcrEngine::backend_name()
+                    OcrEngine::compiled_backend_name()
                 );
                 std::process::exit(0);
             }
@@ -75,7 +116,12 @@ fn parse_cli_args() -> Result<CliArgs, String> {
     Ok(CliArgs {
         model_dir,
         protocol_version,
-        threads,
+        options: EngineOptions {
+            intra_threads: threads,
+            device,
+            rec_batch_size,
+            det_max_side,
+        },
     })
 }
 
@@ -95,7 +141,7 @@ fn main() -> ExitCode {
         }
     };
 
-    let mut engine = match OcrEngine::load(&cli.model_dir, cli.threads) {
+    let mut engine = match OcrEngine::load(&cli.model_dir, cli.options) {
         Ok(eng) => eng,
         Err(err) => {
             eprintln!("[lukit-ocr-sidecar] 初始化 OCR 引擎失败：{err}");
@@ -104,10 +150,13 @@ fn main() -> ExitCode {
     };
 
     eprintln!(
-        "[lukit-ocr-sidecar] ready (protocol v{}, backend={}, threads={})",
+        "[lukit-ocr-sidecar] ready (protocol v{}, backend={}, device={}, threads={}, batch={}, det_max_side={})",
         cli.protocol_version,
-        OcrEngine::backend_name(),
-        cli.threads
+        engine.active_backend(),
+        cli.options.device.as_str(),
+        cli.options.intra_threads,
+        cli.options.rec_batch_size,
+        cli.options.det_max_side
     );
 
     let stdin = io::stdin();
@@ -176,13 +225,30 @@ fn main() -> ExitCode {
 
 #[cfg(test)]
 mod tests {
-    use super::engine::{postprocess, preprocess};
+    use super::engine::{postprocess, preprocess, ExecutionDevice};
     use super::protocol::DisplayRect;
+
+    #[test]
+    fn test_device_parsing() {
+        assert_eq!(ExecutionDevice::parse("auto").unwrap(), ExecutionDevice::Auto);
+        assert_eq!(ExecutionDevice::parse("dml").unwrap(), ExecutionDevice::DirectMl);
+        assert_eq!(ExecutionDevice::parse("gpu").unwrap(), ExecutionDevice::DirectMl);
+        assert_eq!(ExecutionDevice::parse("cpu").unwrap(), ExecutionDevice::Cpu);
+        assert!(ExecutionDevice::parse("invalid").is_err());
+    }
 
     #[test]
     fn test_preprocess_det_aligns_to_32() {
         let rgba = vec![128u8; 100 * 50 * 4];
-        let t = preprocess::preprocess_det(&rgba, 100, 50, 960, crate::engine::model_config::DetLimitType::Max, [0.485, 0.456, 0.406], [0.229, 0.224, 0.225]);
+        let t = preprocess::preprocess_det(
+            &rgba,
+            100,
+            50,
+            960,
+            crate::engine::model_config::DetLimitType::Max,
+            [0.485, 0.456, 0.406],
+            [0.229, 0.224, 0.225],
+        );
         assert_eq!(t.width % 32, 0);
         assert_eq!(t.height % 32, 0);
         assert_eq!(t.data.len(), 3 * t.width * t.height);
@@ -224,8 +290,8 @@ mod tests {
             "t".to_string(),
         ];
         let num_classes = dict.len();
-        // 时间步序列: [L, L, blank, u, k, i, t] -> "Lukit"
-        let seq = [1usize, 1, 0, 2, 3, 4, 5];
+        // 时间步序列: [L, L, blank, u, k, i, t, (padding噪声)] -> 截断至前 7 步得 "Lukit"
+        let seq = [1usize, 1, 0, 2, 3, 4, 5, 1, 2];
         let mut probs = vec![0.01f32; seq.len() * num_classes];
         for (t, &cls) in seq.iter().enumerate() {
             probs[t * num_classes + cls] = 0.96;
@@ -236,9 +302,10 @@ mod tests {
             width: 140,
             height: 24,
         };
-        let decoded = postprocess::decode_ctc_greedy(
+        let decoded = postprocess::decode_ctc_greedy_with_valid_steps(
             &probs,
             seq.len(),
+            7,
             num_classes,
             &dict,
             line_rect,

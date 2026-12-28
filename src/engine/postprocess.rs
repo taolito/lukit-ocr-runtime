@@ -23,17 +23,18 @@ pub fn extract_text_boxes_from_prob_map(
         return Vec::new();
     }
 
-    let mut visited = vec![false; map_w * map_h];
-    let mut queue = VecDeque::new();
+    let mut visited = vec![0u8; map_w * map_h];
+    let mut queue = VecDeque::with_capacity(256);
     let mut boxes = Vec::new();
 
     for y in 0..map_h {
+        let row_off = y * map_w;
         for x in 0..map_w {
-            let start = y * map_w + x;
-            if visited[start] || prob_map[start] <= thresh {
+            let start = row_off + x;
+            if visited[start] != 0 || prob_map[start] <= thresh {
                 continue;
             }
-            visited[start] = true;
+            visited[start] = 1;
             queue.push_back((x, y));
 
             let mut min_x = x;
@@ -47,24 +48,45 @@ pub fn extract_text_boxes_from_prob_map(
                 let idx = cy * map_w + cx;
                 score_sum += prob_map[idx] as f64;
                 count += 1;
-                min_x = min_x.min(cx);
-                max_x = max_x.max(cx);
-                min_y = min_y.min(cy);
-                max_y = max_y.max(cy);
+                if cx < min_x {
+                    min_x = cx;
+                }
+                if cx > max_x {
+                    max_x = cx;
+                }
+                if cy < min_y {
+                    min_y = cy;
+                }
+                if cy > max_y {
+                    max_y = cy;
+                }
 
-                let neighbors = [
-                    (cx.wrapping_sub(1), cy),
-                    (cx + 1, cy),
-                    (cx, cy.wrapping_sub(1)),
-                    (cx, cy + 1),
-                ];
-                for (nx, ny) in neighbors {
-                    if nx < map_w && ny < map_h {
-                        let nidx = ny * map_w + nx;
-                        if !visited[nidx] && prob_map[nidx] > thresh {
-                            visited[nidx] = true;
-                            queue.push_back((nx, ny));
-                        }
+                if cx > 0 {
+                    let nidx = idx - 1;
+                    if visited[nidx] == 0 && prob_map[nidx] > thresh {
+                        visited[nidx] = 1;
+                        queue.push_back((cx - 1, cy));
+                    }
+                }
+                if cx + 1 < map_w {
+                    let nidx = idx + 1;
+                    if visited[nidx] == 0 && prob_map[nidx] > thresh {
+                        visited[nidx] = 1;
+                        queue.push_back((cx + 1, cy));
+                    }
+                }
+                if cy > 0 {
+                    let nidx = idx - map_w;
+                    if visited[nidx] == 0 && prob_map[nidx] > thresh {
+                        visited[nidx] = 1;
+                        queue.push_back((cx, cy - 1));
+                    }
+                }
+                if cy + 1 < map_h {
+                    let nidx = idx + map_w;
+                    if visited[nidx] == 0 && prob_map[nidx] > thresh {
+                        visited[nidx] = 1;
+                        queue.push_back((cx, cy + 1));
                     }
                 }
             }
@@ -125,8 +147,7 @@ pub struct DecodedLine {
     pub words: Vec<OcrWord>,
 }
 
-/// CTC Greedy 解码器：
-/// 输入 `[time_steps, num_classes]` 的概率分布，去重并过滤 blank(0)，同时根据时间步插值计算逐字符/词坐标框
+/// CTC Greedy 解码器（完整时间步）
 pub fn decode_ctc_greedy(
     probs: &[f32],
     time_steps: usize,
@@ -135,7 +156,31 @@ pub fn decode_ctc_greedy(
     line_bounds: DisplayRect,
     return_word_box: bool,
 ) -> DecodedLine {
-    if time_steps == 0 || num_classes == 0 || probs.len() < time_steps * num_classes {
+    decode_ctc_greedy_with_valid_steps(
+        probs,
+        time_steps,
+        time_steps,
+        num_classes,
+        dict,
+        line_bounds,
+        return_word_box,
+    )
+}
+
+/// CTC Greedy 解码器（支持批处理右填充场景下的 `valid_steps` 截断与准确字框映射）：
+/// 输入 `[time_steps, num_classes]` 的概率分布，仅在 `0..valid_steps` 内去重并过滤 blank(0)，
+/// 同时按有效时间步比例映射逐字符坐标框。
+pub fn decode_ctc_greedy_with_valid_steps(
+    probs: &[f32],
+    time_steps: usize,
+    valid_steps: usize,
+    num_classes: usize,
+    dict: &[String],
+    line_bounds: DisplayRect,
+    return_word_box: bool,
+) -> DecodedLine {
+    let steps = valid_steps.min(time_steps);
+    if steps == 0 || num_classes == 0 || probs.len() < time_steps * num_classes {
         return DecodedLine {
             text: String::new(),
             confidence: 0.0,
@@ -149,7 +194,7 @@ pub fn decode_ctc_greedy(
     let mut prev_idx = 0usize;
     let mut char_spans: Vec<(String, usize, usize)> = Vec::new();
 
-    for t in 0..time_steps {
+    for t in 0..steps {
         let row = &probs[t * num_classes..(t + 1) * num_classes];
         let mut best_idx = 0usize;
         let mut best_val = f32::NEG_INFINITY;
@@ -166,7 +211,9 @@ pub fn decode_ctc_greedy(
                     text.push_str(ch);
                     conf_sum += best_val.clamp(0.0, 1.0) as f64;
                     token_count += 1;
-                    char_spans.push((ch.clone(), t, t + 1));
+                    if return_word_box {
+                        char_spans.push((ch.clone(), t, t + 1));
+                    }
                 }
             }
         }
@@ -180,7 +227,7 @@ pub fn decode_ctc_greedy(
     };
 
     let words = if return_word_box && !char_spans.is_empty() {
-        let step_w = line_bounds.width as f64 / time_steps as f64;
+        let step_w = line_bounds.width as f64 / steps as f64;
         char_spans
             .into_iter()
             .map(|(ch, t0, t1)| {

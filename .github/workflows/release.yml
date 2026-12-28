@@ -1,0 +1,60 @@
+name: Release Lukit OCR Runtime
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  ORT_VERSION: "1.22.0"
+
+jobs:
+  build-windows-x64:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Build lukit-ocr-sidecar.exe with ort-backend
+        run: cargo build --release --target x86_64-pc-windows-msvc --features ort-backend
+
+      - name: Download official ONNX Runtime DLL (CPU)
+        shell: pwsh
+        run: |
+          $ver = $env:ORT_VERSION
+          $url = "https://github.com/microsoft/onnxruntime/releases/download/v$ver/onnxruntime-win-x64-$ver.zip"
+          Invoke-WebRequest -Uri $url -OutFile ort.zip
+          Expand-Archive -Path ort.zip -DestinationPath ort-extract -Force
+
+      - name: Assemble release zip & SHA-256
+        shell: pwsh
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          if (-not $tag -or -not $tag.StartsWith("v")) { $tag = "v0.1.0" }
+          $ver = $tag.TrimStart("v")
+          $pkgDir = "dist-pkg"
+          New-Item -ItemType Directory -Force -Path $pkgDir | Out-Null
+          Copy-Item "target/x86_64-pc-windows-msvc/release/lukit-ocr-sidecar.exe" "$pkgDir/lukit-ocr-sidecar.exe"
+          Copy-Item "ort-extract/onnxruntime-win-x64-$($env:ORT_VERSION)/lib/onnxruntime.dll" "$pkgDir/onnxruntime.dll"
+          if (Test-Path "LICENSE") { Copy-Item "LICENSE" "$pkgDir/LICENSE" }
+          $zipName = "lukit-ocr-runtime-$ver-windows-x86_64.zip"
+          Compress-Archive -Path "$pkgDir/*" -DestinationPath $zipName -Force
+          $hash = (Get-FileHash -Algorithm SHA256 $zipName).Hash.ToLower()
+          $size = (Get-Item $zipName).Length
+          "$hash  $zipName ($size bytes)" | Out-File -Encoding utf8 SHA256SUMS.txt
+          Get-Content SHA256SUMS.txt
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            lukit-ocr-runtime-*-windows-x86_64.zip
+            SHA256SUMS.txt

@@ -11,6 +11,7 @@ permissions:
 
 env:
   ORT_VERSION: "1.22.0"
+  DML_VERSION: "1.15.4"
 
 jobs:
   build-windows-x64:
@@ -22,28 +23,38 @@ jobs:
         with:
           targets: x86_64-pc-windows-msvc
 
-      - name: Build lukit-ocr-sidecar.exe with ort-backend
+      - name: Build lukit-ocr-sidecar.exe with ort-backend (DirectML + CPU fallback)
         run: cargo build --release --target x86_64-pc-windows-msvc --features ort-backend
 
-      - name: Download official ONNX Runtime DLL (CPU)
+      - name: Download official ONNX Runtime DirectML & DirectML.dll from NuGet
         shell: pwsh
         run: |
-          $ver = $env:ORT_VERSION
-          $url = "https://github.com/microsoft/onnxruntime/releases/download/v$ver/onnxruntime-win-x64-$ver.zip"
-          Invoke-WebRequest -Uri $url -OutFile ort.zip
-          Expand-Archive -Path ort.zip -DestinationPath ort-extract -Force
+          $ortVer = $env:ORT_VERSION
+          $dmlVer = $env:DML_VERSION
+
+          Invoke-WebRequest -Uri "https://www.nuget.org/api/v2/package/Microsoft.ML.OnnxRuntime.DirectML/$ortVer" -OutFile ort-dml.zip
+          Expand-Archive -Path ort-dml.zip -DestinationPath ort-dml-extract -Force
+
+          Invoke-WebRequest -Uri "https://www.nuget.org/api/v2/package/Microsoft.AI.DirectML/$dmlVer" -OutFile directml.zip
+          Expand-Archive -Path directml.zip -DestinationPath directml-extract -Force
 
       - name: Assemble release zip & SHA-256
         shell: pwsh
         run: |
           $tag = $env:GITHUB_REF_NAME
-          if (-not $tag -or -not $tag.StartsWith("v")) { $tag = "v0.1.0" }
+          if (-not $tag -or -not $tag.StartsWith("v")) { $tag = "v0.2.0" }
           $ver = $tag.TrimStart("v")
           $pkgDir = "dist-pkg"
           New-Item -ItemType Directory -Force -Path $pkgDir | Out-Null
+
           Copy-Item "target/x86_64-pc-windows-msvc/release/lukit-ocr-sidecar.exe" "$pkgDir/lukit-ocr-sidecar.exe"
-          Copy-Item "ort-extract/onnxruntime-win-x64-$($env:ORT_VERSION)/lib/onnxruntime.dll" "$pkgDir/onnxruntime.dll"
+          Copy-Item "ort-dml-extract/runtimes/win-x64/native/onnxruntime.dll" "$pkgDir/onnxruntime.dll"
+          if (Test-Path "ort-dml-extract/runtimes/win-x64/native/onnxruntime_providers_shared.dll") {
+            Copy-Item "ort-dml-extract/runtimes/win-x64/native/onnxruntime_providers_shared.dll" "$pkgDir/onnxruntime_providers_shared.dll"
+          }
+          Copy-Item "directml-extract/bin/x64-win/DirectML.dll" "$pkgDir/DirectML.dll"
           if (Test-Path "LICENSE") { Copy-Item "LICENSE" "$pkgDir/LICENSE" }
+
           $zipName = "lukit-ocr-runtime-$ver-windows-x86_64.zip"
           Compress-Archive -Path "$pkgDir/*" -DestinationPath $zipName -Force
           $hash = (Get-FileHash -Algorithm SHA256 $zipName).Hash.ToLower()

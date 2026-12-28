@@ -1,7 +1,16 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DetLimitType {
+    /// 长边不超过 detLimitSideLen（PP-OCRv4 / PP-OCRv5 默认）
+    Max,
+    /// 短边不小于 detLimitSideLen（PP-OCRv6 默认 736）
+    Min,
+}
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -24,6 +33,12 @@ pub struct ModelConfig {
     pub rec_img_height: u32,
     #[serde(default = "default_det_limit_side_len")]
     pub det_limit_side_len: u32,
+    #[serde(default = "default_det_limit_type")]
+    pub det_limit_type: DetLimitType,
+    #[serde(default = "default_det_mean")]
+    pub det_mean: [f32; 3],
+    #[serde(default = "default_det_std")]
+    pub det_std: [f32; 3],
     #[serde(default = "default_det_thresh")]
     pub det_thresh: f32,
     #[serde(default = "default_det_box_thresh")]
@@ -35,13 +50,13 @@ pub struct ModelConfig {
 }
 
 fn default_model_id() -> String {
-    "pp-ocrv5-zh-en-mobile".to_string()
+    "pp-ocrv6-small".to_string()
 }
 fn default_version() -> String {
-    "5.0.0".to_string()
+    "6.0.0".to_string()
 }
 fn default_family() -> String {
-    "PP-OCRv5-mobile".to_string()
+    "PP-OCRv6-small".to_string()
 }
 fn default_det() -> String {
     "det.onnx".to_string()
@@ -60,6 +75,15 @@ fn default_rec_img_height() -> u32 {
 }
 fn default_det_limit_side_len() -> u32 {
     960
+}
+fn default_det_limit_type() -> DetLimitType {
+    DetLimitType::Max
+}
+fn default_det_mean() -> [f32; 3] {
+    [0.485, 0.456, 0.406]
+}
+fn default_det_std() -> [f32; 3] {
+    [0.229, 0.224, 0.225]
 }
 fn default_det_thresh() -> f32 {
     0.3
@@ -86,6 +110,9 @@ impl Default for ModelConfig {
             dict: default_dict(),
             rec_img_height: default_rec_img_height(),
             det_limit_side_len: default_det_limit_side_len(),
+            det_limit_type: default_det_limit_type(),
+            det_mean: default_det_mean(),
+            det_std: default_det_std(),
             det_thresh: default_det_thresh(),
             det_box_thresh: default_det_box_thresh(),
             det_unclip_ratio: default_det_unclip_ratio(),

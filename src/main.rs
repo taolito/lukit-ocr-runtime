@@ -182,7 +182,7 @@ mod tests {
     #[test]
     fn test_preprocess_det_aligns_to_32() {
         let rgba = vec![128u8; 100 * 50 * 4];
-        let t = preprocess::preprocess_det(&rgba, 100, 50, 960);
+        let t = preprocess::preprocess_det(&rgba, 100, 50, 960, crate::engine::model_config::DetLimitType::Max, [0.485, 0.456, 0.406], [0.229, 0.224, 0.225]);
         assert_eq!(t.width % 32, 0);
         assert_eq!(t.height % 32, 0);
         assert_eq!(t.data.len(), 3 * t.width * t.height);

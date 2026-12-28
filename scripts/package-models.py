@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""自动从公开可信上游拉取 PP-OCRv5 ONNX 模型与字典并重打包为 Lukit 标准 ocr-model 压缩包。"""
+"""按 models.json 声明式配置自动拉取上游 ONNX 模型与字典，批量打包并输出 models-manifest.json 与 SHA256SUMS.txt。"""
 
 from __future__ import annotations
 
@@ -12,46 +12,7 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
-USER_AGENT = "lukit-ocr-runtime-packager/1.0"
-
-DEFAULT_MODEL_ID = "pp-ocrv5-zh-en-mobile"
-DEFAULT_MODEL_FAMILY = "PP-OCRv5-mobile"
-DEFAULT_UPSTREAM_TAG = "v3.4.0"
-
-# 固定版本的公开上游镜像列表（按优先级依次回退）
-UPSTREAM_FILES: dict[str, dict[str, Any]] = {
-    "det.onnx": {
-        "required": True,
-        "min_bytes": 100_000,
-        "urls": [
-            "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.4.0/onnx/PP-OCRv5/det/ch_PP-OCRv5_mobile_det.onnx",
-            "https://huggingface.co/ogkalu/ppocr-v5-onnx/resolve/main/ch_PP-OCRv5_mobile_det.onnx",
-        ],
-    },
-    "rec.onnx": {
-        "required": True,
-        "min_bytes": 100_000,
-        "urls": [
-            "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.4.0/onnx/PP-OCRv5/rec/ch_PP-OCRv5_rec_mobile_infer.onnx",
-            "https://huggingface.co/ogkalu/ppocr-v5-onnx/resolve/main/ch_PP-OCRv5_rec_mobile_infer.onnx",
-        ],
-    },
-    "dict.txt": {
-        "required": True,
-        "min_bytes": 1_000,
-        "urls": [
-            "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.4.0/paddle/PP-OCRv5/rec/ch_PP-OCRv5_rec_mobile_infer/ppocrv5_dict.txt",
-            "https://huggingface.co/ogkalu/ppocr-v5-onnx/resolve/main/ppocrv5_dict.txt",
-        ],
-    },
-    "cls.onnx": {
-        "required": False,
-        "min_bytes": 50_000,
-        "urls": [
-            "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.4.0/onnx/PP-OCRv4/cls/ch_ppocr_mobile_v2.0_cls_infer.onnx",
-        ],
-    },
-}
+USER_AGENT = "lukit-ocr-runtime-packager/2.0"
 
 
 def sha256_file(path: Path) -> str:
@@ -70,9 +31,10 @@ def download_with_fallback(
     urls: list[str],
     *,
     min_bytes: int,
-    timeout: float = 120.0,
+    expected_sha256: str | None = None,
+    timeout: float = 180.0,
 ) -> str:
-    """按顺序尝试镜像 URL，下载完成后验证最小字节数，返回成功命中的 URL。"""
+    """按顺序尝试镜像 URL，下载完成后校验体积与可选上游 SHA-256。"""
     last_error = "未提供可用 URL"
     tmp_path = target_path.with_suffix(target_path.suffix + ".part")
     for url in urls:
@@ -89,6 +51,12 @@ def download_with_fallback(
             size = tmp_path.stat().st_size
             if size < min_bytes:
                 raise ValueError(f"下载文件体积过小（{size} < {min_bytes} bytes）")
+            if expected_sha256:
+                actual = sha256_file(tmp_path)
+                if actual.lower() != expected_sha256.lower():
+                    raise ValueError(
+                        f"上游 SHA-256 不匹配：期望 {expected_sha256}，实际 {actual}"
+                    )
             tmp_path.replace(target_path)
             print(f"[ok] {target_path.name} ({size} bytes)")
             return url
@@ -108,39 +76,7 @@ def validate_dict_file(dict_path: Path) -> int:
     return len(lines)
 
 
-def build_model_json(
-    *,
-    model_id: str,
-    version: str,
-    family: str,
-    has_cls: bool,
-    sources: dict[str, str],
-) -> dict[str, Any]:
-    return {
-        "id": model_id,
-        "version": version,
-        "family": family,
-        "det": "det.onnx",
-        "rec": "rec.onnx",
-        "cls": "cls.onnx" if has_cls else "",
-        "dict": "dict.txt",
-        "recImgHeight": 48,
-        "detLimitSideLen": 960,
-        "detThresh": 0.3,
-        "detBoxThresh": 0.5,
-        "detUnclipRatio": 1.6,
-        "languages": ["zh-Hans", "zh-Hant", "en"],
-        "upstream": {
-            "provider": "RapidAI/RapidOCR",
-            "tag": DEFAULT_UPSTREAM_TAG,
-            "license": "Apache-2.0",
-            "sources": sources,
-        },
-    }
-
-
 def create_deterministic_zip(source_dir: Path, file_names: list[str], zip_path: Path) -> None:
-    """以固定时间戳和有序文件列表生成可复现的根目录扁平 zip 包。"""
     fixed_dt = (2026, 1, 1, 0, 0, 0)
     with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
         for name in sorted(file_names):
@@ -151,61 +87,88 @@ def create_deterministic_zip(source_dir: Path, file_names: list[str], zip_path: 
             zf.writestr(info, src.read_bytes())
 
 
-def package_models(
+def package_single_model(
+    spec: dict[str, Any],
     *,
-    version: str,
     out_dir: Path,
-    model_id: str = DEFAULT_MODEL_ID,
-    family: str = DEFAULT_MODEL_FAMILY,
-    local_dir: Path | None = None,
-    timeout: float = 120.0,
-) -> Path:
-    out_dir.mkdir(parents=True, exist_ok=True)
-    stage_dir = out_dir / "_stage"
+    local_root: Path | None = None,
+    timeout: float = 180.0,
+) -> dict[str, Any]:
+    model_id = str(spec["id"])
+    version = str(spec["version"]).lstrip("v")
+    family = str(spec["family"])
+    preprocess = spec.get("preprocess", {})
+    file_specs: dict[str, dict[str, Any]] = spec["files"]
+
+    stage_dir = out_dir / "_stage" / model_id
     stage_dir.mkdir(parents=True, exist_ok=True)
 
     included_files: list[str] = []
     sources: dict[str, str] = {}
 
-    for filename, spec in UPSTREAM_FILES.items():
+    for filename, fspec in file_specs.items():
         dst = stage_dir / filename
-        if local_dir is not None:
-            candidate = local_dir / filename
+        required = bool(fspec.get("required", True))
+        min_bytes = int(fspec.get("minBytes", 1))
+        expected_sha = fspec.get("sha256")
+
+        if local_root is not None:
+            candidate = local_root / model_id / filename
+            if not candidate.is_file():
+                candidate = local_root / filename
             if candidate.is_file():
                 dst.write_bytes(candidate.read_bytes())
                 included_files.append(filename)
                 sources[filename] = f"local:{candidate.name}"
                 continue
-            if spec["required"]:
+            if required:
                 raise FileNotFoundError(f"本地目录缺少必需模型文件：{candidate}")
             continue
 
         try:
             hit_url = download_with_fallback(
                 dst,
-                spec["urls"],
-                min_bytes=spec["min_bytes"],
+                list(fspec.get("urls", [])),
+                min_bytes=min_bytes,
+                expected_sha256=expected_sha if isinstance(expected_sha, str) else None,
                 timeout=timeout,
             )
             included_files.append(filename)
             sources[filename] = hit_url
         except RuntimeError as exc:
-            if spec["required"]:
+            if required:
                 raise
-            print(f"[warn] 可选模型 {filename} 下载失败，将跳过：{exc}", file=sys.stderr)
+            print(f"[warn] [{model_id}] 可选模型 {filename} 下载失败，将跳过：{exc}", file=sys.stderr)
 
     dict_lines = validate_dict_file(stage_dir / "dict.txt")
-    print(f"[ok] dict.txt 校验通过（有效字符行：{dict_lines}）")
+    print(f"[ok] [{model_id}] dict.txt 校验通过（有效字符行：{dict_lines}）")
 
-    model_meta = build_model_json(
-        model_id=model_id,
-        version=version,
-        family=family,
-        has_cls=("cls.onnx" in included_files),
-        sources=sources,
-    )
+    model_json: dict[str, Any] = {
+        "id": model_id,
+        "version": version,
+        "family": family,
+        "det": "det.onnx",
+        "rec": "rec.onnx",
+        "cls": "cls.onnx" if "cls.onnx" in included_files else "",
+        "dict": "dict.txt",
+        "recImgHeight": int(preprocess.get("recImgHeight", 48)),
+        "detLimitSideLen": int(preprocess.get("detLimitSideLen", 736)),
+        "detLimitType": str(preprocess.get("detLimitType", "min")),
+        "detMean": list(preprocess.get("detMean", [0.5, 0.5, 0.5])),
+        "detStd": list(preprocess.get("detStd", [0.5, 0.5, 0.5])),
+        "detThresh": float(preprocess.get("detThresh", 0.3)),
+        "detBoxThresh": float(preprocess.get("detBoxThresh", 0.5)),
+        "detUnclipRatio": float(preprocess.get("detUnclipRatio", 1.6)),
+        "languages": list(spec.get("languages", ["zh-Hans", "zh-Hant", "en"])),
+        "upstream": {
+            "provider": spec.get("upstreamProvider", "RapidAI/RapidOCR"),
+            "tag": spec.get("upstreamTag", ""),
+            "license": spec.get("license", "Apache-2.0"),
+            "sources": sources,
+        },
+    }
     (stage_dir / "model.json").write_text(
-        json.dumps(model_meta, indent=2, ensure_ascii=False) + "\n",
+        json.dumps(model_json, indent=2, ensure_ascii=False) + "\n",
         encoding="utf-8",
     )
     included_files.append("model.json")
@@ -216,33 +179,102 @@ def package_models(
 
     digest = sha256_file(zip_path)
     size = zip_path.stat().st_size
-    sums_path = out_dir / "SHA256SUMS.txt"
-    sums_path.write_text(f"{digest}  {zip_name} ({size} bytes)\n", encoding="utf-8")
+    print(f"[DONE] [{model_id}] {zip_name} ({size} bytes) sha256={digest}")
 
-    print(f"[DONE] 打包完成: {zip_path.name} ({size} bytes)")
-    print(f"[SHA256] {digest}")
-    return zip_path
+    return {
+        "id": model_id,
+        "category": spec.get("category", "ocr-model"),
+        "name": spec["name"],
+        "version": version,
+        "description": spec.get("description", ""),
+        "platforms": [],
+        "arches": [],
+        "entryBinary": None,
+        "meta": {
+            "recommended": bool(spec.get("recommended", False)),
+            "languages": list(spec.get("languages", [])),
+            "modelFamily": family,
+            "detModel": "det.onnx",
+            "recModel": "rec.onnx",
+            "dictFile": "dict.txt",
+            "license": spec.get("license", "Apache-2.0"),
+        },
+        "file": {
+            "name": zip_name,
+            "sha256": digest,
+            "sizeBytes": size,
+            "extractZip": True,
+        },
+    }
+
+
+def package_all(
+    *,
+    config_path: Path,
+    out_dir: Path,
+    only_ids: set[str] | None = None,
+    local_root: Path | None = None,
+    timeout: float = 180.0,
+) -> dict[str, Any]:
+    cfg = json.loads(config_path.read_text(encoding="utf-8"))
+    models = cfg.get("models", [])
+    if not isinstance(models, list) or not models:
+        raise ValueError(f"{config_path} 缺少非空 models 数组")
+
+    selected = [
+        m for m in models if not only_ids or str(m.get("id")) in only_ids
+    ]
+    if not selected:
+        raise ValueError(f"未匹配到任何模型 ID：{sorted(only_ids or [])}")
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    packaged: list[dict[str, Any]] = []
+    sum_lines: list[str] = []
+
+    for spec in selected:
+        entry = package_single_model(
+            spec, out_dir=out_dir, local_root=local_root, timeout=timeout
+        )
+        packaged.append(entry)
+        f = entry["file"]
+        sum_lines.append(f"{f['sha256']}  {f['name']} ({f['sizeBytes']} bytes)")
+
+    manifest = {
+        "schemaVersion": 1,
+        "packages": packaged,
+    }
+    (out_dir / "models-manifest.json").write_text(
+        json.dumps(manifest, indent=2, ensure_ascii=False) + "\n",
+        encoding="utf-8",
+    )
+    (out_dir / "SHA256SUMS.txt").write_text("\n".join(sum_lines) + "\n", encoding="utf-8")
+    return manifest
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="拉取并打包 PP-OCRv5 ONNX 模型包")
-    parser.add_argument("--version", default="5.0.0", help="模型包 SemVer 版本号（默认 5.0.0）")
-    parser.add_argument("--model-id", default=DEFAULT_MODEL_ID, help="模型包 ID")
+    parser = argparse.ArgumentParser(description="按 models.json 批量拉取并打包 OCR ONNX 模型")
+    parser.add_argument("--config", type=Path, default=Path("models.json"), help="模型声明配置文件路径")
     parser.add_argument("--out-dir", type=Path, default=Path("dist-models"), help="产物输出目录")
+    parser.add_argument(
+        "--only",
+        default="",
+        help="可选：仅打包指定模型 ID（逗号分隔，留空则打包全部）",
+    )
     parser.add_argument(
         "--local-dir",
         type=Path,
         default=None,
-        help="可选：从本地目录读取 det.onnx/rec.onnx/dict.txt 进行离线打包测试",
+        help="可选：从本地目录读取模型文件进行离线打包测试",
     )
-    parser.add_argument("--timeout", type=float, default=120.0, help="单文件下载超时秒数")
+    parser.add_argument("--timeout", type=float, default=180.0, help="单文件下载超时秒数")
     args = parser.parse_args(argv)
 
-    package_models(
-        version=args.version.lstrip("v"),
+    only_ids = {s.strip() for s in args.only.split(",") if s.strip()} or None
+    package_all(
+        config_path=args.config,
         out_dir=args.out_dir,
-        model_id=args.model_id,
-        local_dir=args.local_dir,
+        only_ids=only_ids,
+        local_root=args.local_dir,
         timeout=args.timeout,
     )
     return 0

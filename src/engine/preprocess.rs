@@ -1,3 +1,4 @@
+use crate::engine::model_config::DetLimitType;
 use crate::protocol::DisplayRect;
 
 /// 准备好的 NCHW 浮点张量（batch = 1, channels = 3）
@@ -58,23 +59,49 @@ fn sample_rgba_bilinear(
 }
 
 /// DBNet 文本检测预处理：
-/// 1. 最长边不超过 `limit_side_len`（默认 960）
-/// 2. 宽高向上对齐至 32 的倍数（最小 32）
-/// 3. ImageNet 均值方差归一化，输出 BGR CHW（兼容 PP-OCRv4/v5 ONNX 导出默认通道顺序）
+/// 1. 按 `limit_type` 执行缩放：
+///    - `DetLimitType::Max`（PP-OCRv4/v5）：最长边不超过 `limit_side_len`（默认 960）
+///    - `DetLimitType::Min`（PP-OCRv6）：短边不小于 `limit_side_len`（默认 736，且长边上限 4096 防 OOM）
+/// 2. 宽高对齐至 32 的倍数（最小 32）
+/// 3. 按模型声明的 `mean` / `std`（RGB 顺序）归一化并输出 BGR CHW
 pub fn preprocess_det(
     rgba: &[u8],
     width: u32,
     height: u32,
     limit_side_len: u32,
+    limit_type: DetLimitType,
+    mean_rgb: [f32; 3],
+    std_rgb: [f32; 3],
 ) -> Tensor3Chw {
     let orig_w = width as usize;
     let orig_h = height as usize;
-    let max_side = orig_w.max(orig_h) as f32;
-    let ratio = if max_side > limit_side_len as f32 {
-        limit_side_len as f32 / max_side
-    } else {
-        1.0
+    let limit = limit_side_len.max(32) as f32;
+
+    let mut ratio = match limit_type {
+        DetLimitType::Max => {
+            let max_side = orig_w.max(orig_h) as f32;
+            if max_side > limit {
+                limit / max_side
+            } else {
+                1.0
+            }
+        }
+        DetLimitType::Min => {
+            let min_side = orig_w.min(orig_h) as f32;
+            if min_side < limit {
+                limit / min_side
+            } else {
+                1.0
+            }
+        }
     };
+
+    // 防止极端长条截图在 Min 模式下放大导致内存激增
+    const MAX_DIM_CAP: f32 = 4096.0;
+    let projected_max = (orig_w.max(orig_h) as f32) * ratio;
+    if projected_max > MAX_DIM_CAP {
+        ratio = MAX_DIM_CAP / (orig_w.max(orig_h) as f32);
+    }
 
     let mut dst_w = ((orig_w as f32 * ratio).round() as usize).max(32);
     let mut dst_h = ((orig_h as f32 * ratio).round() as usize).max(32);
@@ -84,13 +111,8 @@ pub fn preprocess_det(
     let plane = dst_w * dst_h;
     let mut data = vec![0.0f32; 3 * plane];
 
-    // ImageNet mean/std in RGB order, written into BGR channels for PaddleOCR ONNX
-    const MEAN_R: f32 = 0.485;
-    const MEAN_G: f32 = 0.456;
-    const MEAN_B: f32 = 0.406;
-    const STD_R: f32 = 0.229;
-    const STD_G: f32 = 0.224;
-    const STD_B: f32 = 0.225;
+    let [mean_r, mean_g, mean_b] = mean_rgb;
+    let [std_r, std_g, std_b] = std_rgb;
 
     let inv_scale_x = orig_w as f32 / dst_w as f32;
     let inv_scale_y = orig_h as f32 / dst_h as f32;
@@ -102,9 +124,9 @@ pub fn preprocess_det(
             let fx = (x as f32 + 0.5) * inv_scale_x - 0.5;
             let [r, g, b] = sample_rgba_bilinear(rgba, orig_w, orig_h, fx, fy);
             let idx = row_offset + x;
-            data[idx] = (b - MEAN_B) / STD_B;
-            data[plane + idx] = (g - MEAN_G) / STD_G;
-            data[2 * plane + idx] = (r - MEAN_R) / STD_R;
+            data[idx] = (b - mean_b) / std_b;
+            data[plane + idx] = (g - mean_g) / std_g;
+            data[2 * plane + idx] = (r - mean_r) / std_r;
         }
     }
 
@@ -117,7 +139,7 @@ pub fn preprocess_det(
     }
 }
 
-/// PP-OCRv4/v5 文本行识别预处理：
+/// PP-OCRv4/v5/v6 文本行识别预处理：
 /// 裁剪检测框区域并按比例缩放高度至 `target_height`（默认 48），像素归一化至 [-1, 1]（BGR CHW）
 pub fn preprocess_rec_crop(
     rgba: &[u8],
@@ -162,5 +184,44 @@ pub fn preprocess_rec_crop(
         data,
         scale_x: dst_w as f32 / cw as f32,
         scale_y: dst_h as f32 / ch as f32,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn det_min_mode_upscales_short_side_to_736() {
+        let rgba = vec![128u8; 400 * 200 * 4];
+        let tensor = preprocess_det(
+            &rgba,
+            400,
+            200,
+            736,
+            DetLimitType::Min,
+            [0.5, 0.5, 0.5],
+            [0.5, 0.5, 0.5],
+        );
+        assert_eq!(tensor.height, 736);
+        assert_eq!(tensor.width, 1472);
+        assert_eq!(tensor.height % 32, 0);
+        assert_eq!(tensor.width % 32, 0);
+    }
+
+    #[test]
+    fn det_max_mode_downscales_long_side_to_960() {
+        let rgba = vec![128u8; 1920 * 1080 * 4];
+        let tensor = preprocess_det(
+            &rgba,
+            1920,
+            1080,
+            960,
+            DetLimitType::Max,
+            [0.485, 0.456, 0.406],
+            [0.229, 0.224, 0.225],
+        );
+        assert_eq!(tensor.width, 960);
+        assert_eq!(tensor.height, 544);
     }
 }

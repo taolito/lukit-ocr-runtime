@@ -192,6 +192,9 @@ impl OcrEngine {
             width,
             height,
             self.config.det_limit_side_len,
+            self.config.det_limit_type,
+            self.config.det_mean,
+            self.config.det_std,
         );
         let det_tensor = Tensor::from_array((
             [1usize, 3, det_in.height, det_in.width],
@@ -327,6 +330,9 @@ impl OcrEngine {
             width,
             height,
             self.config.det_limit_side_len,
+            self.config.det_limit_type,
+            self.config.det_mean,
+            self.config.det_std,
         );
         let _ = (lang, &self.dict, &OcrLine {
             text: String::new(),

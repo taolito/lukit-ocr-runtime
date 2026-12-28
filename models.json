@@ -1,0 +1,179 @@
+{
+  "schemaVersion": 1,
+  "models": [
+    {
+      "id": "pp-ocrv6-small",
+      "category": "ocr-model",
+      "name": "PP-OCRv6 多语种标准模型（推荐）",
+      "version": "6.0.0",
+      "description": "PP-OCRv6 small（~31 MB），单模型覆盖中/英/日及 46 种拉丁语系，截图与小字号文本精度与速度均衡。",
+      "family": "PP-OCRv6-small",
+      "recommended": true,
+      "languages": ["zh-Hans", "zh-Hant", "en", "ja", "latin"],
+      "license": "Apache-2.0",
+      "upstreamProvider": "RapidAI/RapidOCR",
+      "upstreamTag": "v3.9.0",
+      "preprocess": {
+        "recImgHeight": 48,
+        "detLimitSideLen": 736,
+        "detLimitType": "min",
+        "detMean": [0.5, 0.5, 0.5],
+        "detStd": [0.5, 0.5, 0.5],
+        "detThresh": 0.3,
+        "detBoxThresh": 0.5,
+        "detUnclipRatio": 1.6
+      },
+      "files": {
+        "det.onnx": {
+          "required": true,
+          "minBytes": 100000,
+          "sha256": "090f04abcd9d9a7498bc4ebf677e4cb9bdce1fe4197ddb7e529f1ef44e1ff94f",
+          "urls": [
+            "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.9.0/onnx/PP-OCRv6/det/PP-OCRv6_det_small.onnx"
+          ]
+        },
+        "rec.onnx": {
+          "required": true,
+          "minBytes": 100000,
+          "sha256": "6f327246b50388f3c176ae304bd95767ea6dc0c9ae92153ef8cbe210b3c14884",
+          "urls": [
+            "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.9.0/onnx/PP-OCRv6/rec/PP-OCRv6_rec_small.onnx"
+          ]
+        },
+        "dict.txt": {
+          "required": true,
+          "minBytes": 1000,
+          "sha256": "b5f2bfe2bdd9448429e3e82b51c789775d9b42f2403d082b00662eb77e401c5d",
+          "urls": [
+            "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/master/paddle/PP-OCRv6/rec/PP-OCRv6_rec_small/ppocrv6_dict.txt"
+          ]
+        },
+        "cls.onnx": {
+          "required": false,
+          "minBytes": 50000,
+          "sha256": "e47acedf663230f8863ff1ab0e64dd2d82b838fceb5957146dab185a89d6215c",
+          "urls": [
+            "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.9.0/onnx/PP-OCRv4/cls/ch_ppocr_mobile_v2.0_cls_mobile.onnx"
+          ]
+        }
+      }
+    },
+    {
+      "id": "pp-ocrv6-tiny",
+      "category": "ocr-model",
+      "name": "PP-OCRv6 多语种极速轻量模型",
+      "version": "6.0.0",
+      "description": "PP-OCRv6 tiny（~6 MB），体积最小、CPU 推理极快，适合低配设备或高频快速截图识别。",
+      "family": "PP-OCRv6-tiny",
+      "recommended": false,
+      "languages": ["zh-Hans", "zh-Hant", "en", "ja", "latin"],
+      "license": "Apache-2.0",
+      "upstreamProvider": "RapidAI/RapidOCR",
+      "upstreamTag": "v3.9.0",
+      "preprocess": {
+        "recImgHeight": 48,
+        "detLimitSideLen": 736,
+        "detLimitType": "min",
+        "detMean": [0.5, 0.5, 0.5],
+        "detStd": [0.5, 0.5, 0.5],
+        "detThresh": 0.3,
+        "detBoxThresh": 0.5,
+        "detUnclipRatio": 1.6
+      },
+      "files": {
+        "det.onnx": {
+          "required": true,
+          "minBytes": 100000,
+          "sha256": "f42c0fbd294d95eac1a550e131b277dac97462c8025fa4b6c3cec1b7894bd3d5",
+          "urls": [
+            "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.9.0/onnx/PP-OCRv6/det/PP-OCRv6_det_tiny.onnx"
+          ]
+        },
+        "rec.onnx": {
+          "required": true,
+          "minBytes": 100000,
+          "sha256": "e16e242de5937ad92609223f19bc2aff3727ee40b095f996907c24749bad251b",
+          "urls": [
+            "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.9.0/onnx/PP-OCRv6/rec/PP-OCRv6_rec_tiny.onnx"
+          ]
+        },
+        "dict.txt": {
+          "required": true,
+          "minBytes": 1000,
+          "sha256": "c5cbe34ef40c29c4df07ed012bf96569cb69a2d2a01a07027e9f13cb832bd9cd",
+          "urls": [
+            "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/master/paddle/PP-OCRv6/rec/PP-OCRv6_rec_tiny/ppocrv6_tiny_dict.txt"
+          ]
+        },
+        "cls.onnx": {
+          "required": false,
+          "minBytes": 50000,
+          "sha256": "e47acedf663230f8863ff1ab0e64dd2d82b838fceb5957146dab185a89d6215c",
+          "urls": [
+            "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.9.0/onnx/PP-OCRv4/cls/ch_ppocr_mobile_v2.0_cls_mobile.onnx"
+          ]
+        }
+      }
+    },
+    {
+      "id": "pp-ocrv5-zh-en-mobile",
+      "category": "ocr-model",
+      "name": "PP-OCRv5 中英混排轻量模型（备选）",
+      "version": "5.0.0",
+      "description": "PP-OCRv5 mobile（~14 MB），覆盖简体/繁体中文、英文与常见符号，兼容旧版配置。",
+      "family": "PP-OCRv5-mobile",
+      "recommended": false,
+      "languages": ["zh-Hans", "zh-Hant", "en"],
+      "license": "Apache-2.0",
+      "upstreamProvider": "RapidAI/RapidOCR",
+      "upstreamTag": "v3.9.0",
+      "preprocess": {
+        "recImgHeight": 48,
+        "detLimitSideLen": 960,
+        "detLimitType": "max",
+        "detMean": [0.485, 0.456, 0.406],
+        "detStd": [0.229, 0.224, 0.225],
+        "detThresh": 0.3,
+        "detBoxThresh": 0.5,
+        "detUnclipRatio": 1.6
+      },
+      "files": {
+        "det.onnx": {
+          "required": true,
+          "minBytes": 100000,
+          "sha256": "4d97c44a20d30a81aad087d6a396b08f786c4635742afc391f6621f5c6ae78ae",
+          "urls": [
+            "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.9.0/onnx/PP-OCRv5/det/ch_PP-OCRv5_det_mobile.onnx",
+            "https://huggingface.co/ogkalu/ppocr-v5-onnx/resolve/main/ch_PP-OCRv5_mobile_det.onnx"
+          ]
+        },
+        "rec.onnx": {
+          "required": true,
+          "minBytes": 100000,
+          "sha256": "5825fc7ebf84ae7a412be049820b4d86d77620f204a041697b0494669b1742c5",
+          "urls": [
+            "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.9.0/onnx/PP-OCRv5/rec/ch_PP-OCRv5_rec_mobile.onnx",
+            "https://huggingface.co/ogkalu/ppocr-v5-onnx/resolve/main/ch_PP-OCRv5_rec_mobile_infer.onnx"
+          ]
+        },
+        "dict.txt": {
+          "required": true,
+          "minBytes": 1000,
+          "sha256": "d1979e9f794c464c0d2e0b70a7fe14dd978e9dc644c0e71f14158cdf8342af1b",
+          "urls": [
+            "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.9.0/paddle/PP-OCRv5/rec/ch_PP-OCRv5_rec_server/ppocrv5_dict.txt",
+            "https://huggingface.co/ogkalu/ppocr-v5-onnx/resolve/main/ppocrv5_dict.txt"
+          ]
+        },
+        "cls.onnx": {
+          "required": false,
+          "minBytes": 50000,
+          "sha256": "54379ae5174d026780215fc748a7f31910dee36818e63d49e17dc598ecc82df7",
+          "urls": [
+            "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.9.0/onnx/PP-OCRv5/cls/ch_PP-LCNet_x0_25_textline_ori_cls_mobile.onnx"
+          ]
+        }
+      }
+    }
+  ]
+}

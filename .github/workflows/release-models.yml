@@ -1,0 +1,76 @@
+name: Release PP-OCRv5 ONNX Models
+
+on:
+  push:
+    tags:
+      - "models-v*"
+  workflow_dispatch:
+    inputs:
+      model_version:
+        description: "模型包版本号（例如 5.0.0，对应 Release Tag models-v5.0.0）"
+        required: false
+        default: "5.0.0"
+        type: string
+      publish_release:
+        description: "打包完成后直接创建/更新 GitHub Release"
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  package-ppocrv5:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Resolve model version and release tag
+        id: meta
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/models-v* ]]; then
+            TAG="${GITHUB_REF_NAME}"
+            VER="${TAG#models-v}"
+            SHOULD_RELEASE="true"
+          else
+            VER="${{ inputs.model_version }}"
+            VER="${VER#v}"
+            if [[ -z "$VER" ]]; then VER="5.0.0"; fi
+            TAG="models-v${VER}"
+            SHOULD_RELEASE="${{ inputs.publish_release }}"
+          fi
+          echo "version=${VER}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "should_release=${SHOULD_RELEASE}" >> "$GITHUB_OUTPUT"
+
+      - name: Fetch upstream PP-OCRv5 ONNX models & build package
+        run: |
+          python3 scripts/package-models.py \
+            --version "${{ steps.meta.outputs.version }}" \
+            --out-dir dist-models
+          ls -lh dist-models
+          cat dist-models/SHA256SUMS.txt
+
+      - name: Upload model package artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: pp-ocrv5-zh-en-mobile-${{ steps.meta.outputs.version }}
+          path: |
+            dist-models/pp-ocrv5-zh-en-mobile-*.zip
+            dist-models/SHA256SUMS.txt
+
+      - name: Publish GitHub Release
+        if: steps.meta.outputs.should_release == 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: PP-OCRv5 ONNX Models v${{ steps.meta.outputs.version }}
+          generate_release_notes: true
+          files: |
+            dist-models/pp-ocrv5-zh-en-mobile-*.zip
+            dist-models/SHA256SUMS.txt

@@ -1,5 +1,5 @@
 [package]
-name = "lukit-ocr-runtime"
+name = "lukit-runtime-ocr"
 version = "0.2.0"
 edition = "2021"
 description = "Standalone idle-auto-exit OCR Sidecar runtime (Protocol v1 NDJSON + PP-OCRv6/v5/v4 ONNX with DirectML GPU & CPU batching) for Lukit"

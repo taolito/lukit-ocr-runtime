@@ -12,7 +12,7 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
-USER_AGENT = "lukit-ocr-runtime-packager/2.0"
+USER_AGENT = "lukit-runtime-ocr-packager/2.0"
 
 
 def sha256_file(path: Path) -> str:
